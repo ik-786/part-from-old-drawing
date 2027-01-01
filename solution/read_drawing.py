@@ -457,6 +457,7 @@ class Margin:
     def __init__(self, view: View, side: str, words: list):
         self.view, self.side = view, side
         self.boxes = [self.box(w) for w in words if w.sure > 0.3]  # where something is written
+        self.clear = [(w, self.box(w)) for w in words if w.sure > 0.8 and not w.struck and len(w.text) > 1]
         self.a = np.ascontiguousarray(outward(view.ink, view.w, view.h, side))
         self.n = view.w if side in ("top", "bottom") else view.h
         self.away = directed(self.a, 13, True)  # extension lines
@@ -587,7 +588,7 @@ def labels(m: Margin, words: list, turned: bool) -> list:
                 if upright and not turned:
                     if abs(o.x - w.x) < 1.2 * w.h and 0 < o.y - w.y < 2.2 * w.h:
                         x, y, length = (w.x + o.x) / 2, (w.y + o.y) / 2, w.w
-                elif abs(dy) < 0.4 * w.h and 0 < dx < (w.w + o.w) / 2 + 2.3 * w.h:
+                elif abs(dy) < 0.4 * w.h and -6 < dx - (w.w + o.w) / 2 < 2.3 * w.h:
                     lo, hi = -w.w / 2, dx + o.w / 2
                     if w.up:
                         y = w.y - (lo + hi) / 2
@@ -601,18 +602,27 @@ def labels(m: Margin, words: list, turned: bool) -> list:
     return out
 
 
-def _inked(m: Margin, span: tuple, r: float, h: float, far: int = 0) -> bool:
-    """Is there something written in a piece of a margin? `far`: at its last end, or its first, is enough."""
-    if far and span[1] - span[0] > 1.1 * h:
-        end = (span[1] - 1.1 * h, span[1]) if far > 0 else (span[0], span[0] + 1.1 * h)
-        if _inked(m, end, r, h):
-            return True
+def _inked(m: Margin, span: tuple, r: float, h: float) -> bool:
+    """Is there something written in a piece of a margin?"""
     a, b = int(span[0]) + OUT, int(span[1]) + OUT
     part = m.a[max(int(r - 0.45 * h), 0) : int(r + 0.45 * h), max(a, 0) : b]
     if part.size < 100:
         return False
     on = part > 0.33
     return bool(on.any(axis=0).mean() > 0.6 and on.any(axis=1).mean() > 0.8 and on.mean() > 0.1)
+
+
+def _old(m: Margin, span: tuple, label: Label) -> bool:
+    """Is there a crossed-out number in a piece of a margin? Nothing that can be read clearly, and its strike leaves no gaps."""
+    w, r, n = label.word, label.r, int(0.7 * label.word.h)
+    for c, (t0, t1, r0, r1) in m.clear:
+        if c.key != w.key and c.up == w.up and t0 < span[1] - 6 and t1 > span[0] + 6 and r0 < r < r1:
+            return False
+    on = m.a[max(int(r - 0.45 * w.h), 0) : int(r + 0.45 * w.h), max(int(span[0]) + OUT, 0) : max(int(span[1]) + OUT, 0)] > 0.33
+    return any(
+        on[:, i : i + n].any(axis=0).mean() > 0.9 and on[:, i : i + n].any(axis=1).mean() > 0.7
+        for i in range(0, on.shape[1] - n + 1, 2)
+    )
 
 
 class Fit:
@@ -664,19 +674,12 @@ def match(m: Margin, label: Label, above: bool, scale: float | None) -> list:
                 if off > 6:  # is there an old number beside it, crossed out?
                     if m.side in ("left", "right") and not w.up:
                         other, span = abs(label.t + w.h / 2 + 0.8 * MM - mid), (label.t + w.h / 2 + 4, label.t + 1.5 * w.h + 10)
-                    elif w.up:
-                        long = 2 * (hi - mid)
-                        other, span = (
-                            0.0 if 1.35 * w.w < long < max(4.3 * w.w + 20, w.w + 150) else 99.0,
-                            (hi - long, lo - 2.5 * MM),
-                        )
-                    else:
-                        long = 2 * (mid - lo)
-                        other, span = (
-                            0.0 if 1.35 * w.w < long < max(4.3 * w.w + 20, w.w + 150) else 99.0,
-                            (hi + 2.5 * MM, lo + long),
-                        )
-                    if other + 2 < off and _inked(m, span, label.r, w.h, -1 if w.up else 1):
+                        old = other + 2 < off and _inked(m, span, label.r, w.h)
+                    else:  # both together are in the middle
+                        other, long, end = 0.0, 2 * (hi - mid if w.up else mid - lo), 1.3 * w.h
+                        span = (hi - long - 4, hi - long + end) if w.up else (lo + long - end, lo + long + 4)
+                        old = 1.35 * w.w < long < w.w + 240 and _old(m, span, label)
+                    if old:
                         off, lo_, hi_ = other + 2, min(lo, span[0]), max(hi, span[1])
                 if above:
                     line = cover(a + 5, b - 5)
@@ -692,9 +695,9 @@ def match(m: Margin, label: Label, above: bool, scale: float | None) -> list:
                 crossed = any(b < t < lo or hi < t < a for t, _ in feet)
                 off = min(abs(gap - 6.5 * MM), abs(gap - 3.5 * MM) + 1)
                 more = gap - 4.5 * MM  # room for an old number in between
-                if off > 6 and not crossed and 0.7 * w.h < more < 190:
+                if off > 6 and not crossed and 0.7 * w.h < more < 230:
                     span = (hi + 2.5 * MM, hi + more) if end < 0 else (lo - more, lo - 2.5 * MM)
-                    off = min(off, 3.0) if _inked(m, span, label.r, w.h, -end) else off
+                    off = min(off, 3.0) if _old(m, span, label) else off
                 line = (
                     (cover(b + 4, b + 26) + cover(a - 26, a - 4)) / 2
                     if gap > 40
@@ -970,6 +973,18 @@ class Word:
         self.far = 0  # 1: DEEP belongs to it
         self.others, self.key = [], (x, y)  # what it may be without its first or its last piece: words with the same key
 
+    def mix(self, other: Word) -> None:
+        """The same word, seen in another way: each look has as much weight as it is sure."""
+        like, name = {}, {}
+        for w in (self, other):
+            for text, v in w.readings:
+                t = text.replace(",", ".")
+                name.setdefault(t, text)
+                like[t] = like.get(t, 0.0) + w.sure * np.exp(v)
+        top = max(like.values())
+        self.readings = sorted(((name[t], float(np.log(p / top))) for t, p in like.items()), key=lambda r: -r[1])[:16]
+        self.text, self.sure = self.readings[0][0], max(self.sure, other.sure)
+
     def __repr__(self) -> str:
         return f"{self.text}{'^' if self.up else ''}{'/' if self.struck else ''}({self.x:.0f},{self.y:.0f} {self.sure:.2f})"
 
@@ -1038,6 +1053,11 @@ def writing(ink: np.ndarray, reader: Reader) -> list:
                 and (len(w.text) > size or len(w.text) == size and w.sure > max(o.sure for o in under) + 0.1)
             ):
                 first = [o for o in first if o not in under] + [w]
+        # Where figures touch a line, or each other, a higher threshold sees more. Both looks together decide.
+        for w in words(ink, reader, up, 0.5):
+            for o in first:
+                if o.sure < 0.9 and abs(o.x - w.x) < 6 and abs(o.y - w.y) < 6 and abs(o.w - w.w) < 14:
+                    o.mix(w)
         out += first
     return out
 
@@ -1130,7 +1150,7 @@ def words(ink: np.ndarray, reader: Reader, up: bool, least: float = 0.33) -> lis
             if not w:
                 continue
             y, top = float(base - size / 2), w[0][1]
-            struck = _struck(b, w[0][3], w[0][4], y, size)
+            struck = _struck(b, w[0][3], w[0][4], y, size, len(run) == 1)
             ends = {}
             for text, v, sure, r0, r1 in w:
                 ends.setdefault((r0, r1), []).append((text, v - top, sure))
@@ -1148,11 +1168,18 @@ def words(ink: np.ndarray, reader: Reader, up: bool, least: float = 0.33) -> lis
     return out
 
 
-def _struck(b: np.ndarray, x0: float, x1: float, y: float, size: float) -> bool:
+def _struck(b: np.ndarray, x0: float, x1: float, y: float, size: float, one: bool) -> bool:
     """Does one line run through the whole word, through the gaps between the letters, too?"""
-    x = np.arange(int(x0) - 3, int(x1) + 4)
+    if x1 - x0 < 0.9 * size:
+        return False
+    # the line of a single figure hangs together with it, and makes it wider than any figure is
+    return any(_through(b, int(x0) - more, int(x1) + more, y, size) for more in ((3, -2) if one else (3,)))
+
+
+def _through(b: np.ndarray, x0: int, x1: int, y: float, size: float) -> bool:
+    x = np.arange(x0, x1 + 1)
     top = int(y - 0.4 * size)
-    if x[0] < 0 or x[-1] >= b.shape[1] or top < 0 or x1 - x0 < 0.9 * size:
+    if x0 < 0 or x1 >= b.shape[1] or top < 0:
         return False
     part = cv2.dilate(b[top : int(y + 0.4 * size) + 1, x[0] : x[-1] + 1], np.ones((3, 1), np.uint8))
     n, m = part.shape
