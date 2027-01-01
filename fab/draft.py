@@ -634,8 +634,11 @@ class Drawing:
             self.text(c.text, ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), h)
 
     def clashes(self) -> None:
-        """Nothing is written over something else, and no line but its own strike runs through a number."""
+        """Nothing is written over something else or over the frame, and no line but its own strike runs through a number."""
         boxes = [b for _, b in self.sheet.texts]
+        for x0, y0, x1, y1 in (*boxes, *((*e.pts.min(axis=0), *e.pts.max(axis=0)) for e in self.sheet.ink)):
+            if min(x0 - FRAME[0], y0 - FRAME[1], FRAME[2] - x1, FRAME[3] - y1) < 1 or (x1 > BLOCK[0] - 1 and y0 < BLOCK[3] + 1):
+                raise NoRoom("something on the frame")
         for a, b in itertools.combinations(boxes, 2):
             over = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
             if (over[0] > -3.2 and over[1] > -0.3) or (
