@@ -76,7 +76,10 @@ WRONG = [
     Wrong(
         "no_old_numbers",
         "Does not expect numbers that are crossed out, and looks for the valid one in the middle.",
-        (("    return bool(on.any(axis=0).mean() > 0.6 and", "    return bool(on.any(axis=0).mean() > 6.0 and"),),
+        (
+            ("    return bool(on.any(axis=0).mean() > 0.6 and", "    return bool(on.any(axis=0).mean() > 6.0 and"),
+            ("        on[:, i : i + n].any(axis=0).mean() > 0.9 and", "        on[:, i : i + n].any(axis=0).mean() > 9.0 and"),
+        ),
     ),
     # --- notes
     Wrong(
