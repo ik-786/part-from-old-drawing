@@ -1,0 +1,31 @@
+name: More sheets
+
+# Draws the 24 parts four times more, by hands that nobody has seen, and asks the reference. Start it by hand with a number
+# that nobody has used.
+on:
+  workflow_dispatch:
+    inputs:
+      first:
+        description: Number of the first set
+        default: "1"
+
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: >
+          pip install pytest==8.3.4 numpy==2.2.6 scipy==1.15.3 pillow==11.3.0 opencv-python-headless==4.12.0.88
+          ortools==9.15.6755 cadquery-ocp==8.0.1.2.0 python-sat==1.9.dev28
+      - name: Draw and scan the parts
+        run: python dev/make_sheets.py --new sheets $(( ${{ inputs.first }} + ${{ matrix.part }} ))
+      - name: Ask the reference
+        run: python scripts/run_local.py --score solution/read_drawing.py sheets
