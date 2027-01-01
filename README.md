@@ -106,15 +106,17 @@ the lines, the numbers and which of them are valid, the notes, the files and the
 
 ## The reference solution
 
-[`solution/read_drawing.py`](solution/read_drawing.py) needs numpy, scipy, OpenCV and OR-Tools, and about twenty seconds per sheet.
+[`solution/read_drawing.py`](solution/read_drawing.py) needs numpy, scipy, OpenCV and OR-Tools, and about half a minute per sheet.
 
 1. **The sheet.** Ink without paper and stains, straight by its frame, then flat: a smooth shift of the whole sheet after which
    all long lines are straight, and level or upright. The width of every line says which pen drew it.
 2. **Letters.** A small reader learns, each time it starts, from the shapes on the chart, in many hands and slants. A
    grammar of numbers and notes finds the most probable words, and keeps the second best readings as well: the drawing may decide
-   later.
+   later. Where the ink is worn, or a figure touches a line, looks with other thresholds decide together.
 3. **Numbers to lines.** For every number all pairs of extension lines around it are compared: dimension line, arrows and from which side they
-   come, the middle, an old number beside it, where extension lines end, and whether the number is at least possible.
+   come, the middle, an old number beside it, where extension lines end, and whether the number is at least possible. Every distance
+   is given once, so the numbers of an axis never close a ring. One that does has the wrong lines, and a clear number that is left
+   over has to belong somewhere.
 4. **From paper to space.** All places along the three axes, seen in up to three views, become one list. The real distances
    follow from the numbers alone.
 5. **Round things.** Circles and arcs are looked for where the numbers say that something is, and the lines of the notes
@@ -124,7 +126,7 @@ the lines, the numbers and which of them are valid, the notes, the files and the
 
 ## Validation
 
-The reference scores 1, an empty submission 0. Twelve wrong programs, each of them the reference with one small edit
+The reference scores 1, an empty submission 0. Twelve wrong programs, each of them the reference with one or two small edits
 ([`validation/wrong_solutions.py`](validation/wrong_solutions.py)), all score 0. CI runs all of them on all sheets, and lets them
 take longer than the verifier would.
 
@@ -133,11 +135,11 @@ take longer than the verifier would.
 | the reference | | 20 of 20 |
 | `always_third_angle` | Does not look at the symbol for the projection. | 12 |
 | `extension_lines_are_edges` | Takes the thin lines that cross a view on their way to a number for edges. | 17 |
-| `bold_lines_only` | Builds the part from the edges that can be seen, and takes no notice of the dashed ones. | 4 |
+| `bold_lines_only` | Builds the part from the edges that can be seen, and takes no notice of the dashed ones. | 3 |
 | `three_outlines` | The part is what the outlines of the three views have in common. | 12 |
 | `lines_are_right` | Measures the drawing, to half a millimetre, instead of believing the numbers. | 0 |
 | `between_its_lines` | Expects every number between the two lines that it belongs to, also where there is no room for it. | 1 |
-| `no_old_numbers` | Does not expect numbers that are crossed out, and looks for the valid one in the middle. | 11 |
+| `no_old_numbers` | Does not expect numbers that are crossed out, and looks for the valid one in the middle. | 12 |
 | `only_at_the_arrow` | 3×Ø8 is about the circle at the arrow. The two others get the size that they are drawn with. | 17 |
 | `depth_as_drawn` | Takes the depth of a hole from the lines, not from the note. | 16 |
 | `all_the_way_through` | Every hole goes through the whole part. | 2 |
@@ -145,9 +147,8 @@ take longer than the verifier would.
 | `outer_corners_only` | Rounds outer corners, where material goes, but not inner ones, where it stays. | 15 |
 
 The reference is right on all 24 sheets of the task, but it is not perfect, and it was corrected with five of these sheets and some
-three hundred others. So here is a test with sheets that it had never seen: all 24 parts twice more, on other paper, by other hands
-(`python dev/make_sheets.py --new sheets 1`, and `2`). It was right on 45 of 48. Then the workflow
-"More sheets" drew them four times more (`3` to `6`), and it was right on 87 of 96.
+six hundred others. So here is a test with sheets that it had never seen: all 24 parts eight times more, on other paper, by other hands
+(the workflow "More sheets", numbers 11 to 18). It was right on 184 of 192.
 
 ## Layout
 
