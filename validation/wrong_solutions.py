@@ -82,7 +82,7 @@ WRONG = [
     Wrong(
         "only_at_the_arrow",
         "3×Ø8 is about the circle at the arrow. The two others get the size that they are drawn with.",
-        ((" for _ in range(n.count)]\n", " for _ in range(1)]\n"),),
+        ((" for _ in range(n.count)]\n", " for _ in range(1)]\n"), ("if r.share < 0.93 and id(r)", "if r.share < 0 and id(r)")),
     ),
     Wrong(
         "depth_as_drawn",
