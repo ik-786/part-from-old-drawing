@@ -397,7 +397,7 @@ class Sheet:
         return {"front": best[2], "second": best[3], "third": best[4], "misfit": best[1]}
 
 
-OUT = 760  # pixels around a view that belong to it
+OUT = 1040  # pixels around a view that belong to it
 
 
 class View:
@@ -544,6 +544,10 @@ class Margin:
         if part.shape != (23, 55):
             return 0.0, 0.0
         part = part * (part > 0.3)
+        for t0, t1, r0, r1 in self.boxes:  # a number close by is no head
+            i, j = int(r0) - level + 11, int(r1) - level + 12
+            if i > 11 or j < 12:
+                part[max(i, 0) : max(j, 0), max(int(t0) + OUT - c + 27, 0) : max(int(t1) + OUT - c + 28, 0)] = 0
         # the dimension line itself may run a little beside its level here
         off = (
             int(np.argmax(np.convolve(np.r_[part[7:16, 2:22].sum(axis=1)] + part[7:16, 33:53].sum(axis=1), np.ones(3), "same")))
@@ -573,17 +577,17 @@ def labels(m: Margin, words: list, turned: bool) -> list:
     upright = side in ("left", "right")
     out = []
     here = [w for w in words if w.up == (upright and turned)]
-    for w in here:
+    for w in itertools.chain.from_iterable((q, *q.others) for q in here):
         if w.struck or w.text[0] in "ØRC" or "×" in w.text or w.sure < 0.02:
             continue
         x, y, length = w.x, w.y, w.w
         for o in here:  # the old number beside it belongs to the middle
-            if o.struck and o is not w:
+            if o.struck and w.key != o.key:
                 dx, dy = (o.x - w.x, o.y - w.y) if not w.up else (w.y - o.y, o.x - w.x)
                 if upright and not turned:
                     if abs(o.x - w.x) < 1.2 * w.h and 0 < o.y - w.y < 2.2 * w.h:
                         x, y, length = (w.x + o.x) / 2, (w.y + o.y) / 2, w.w
-                elif abs(dy) < 0.4 * w.h and 0 < dx < (w.w + o.w) / 2 + 1.6 * w.h:
+                elif abs(dy) < 0.4 * w.h and 0 < dx < (w.w + o.w) / 2 + 2.3 * w.h:
                     lo, hi = -w.w / 2, dx + o.w / 2
                     if w.up:
                         y = w.y - (lo + hi) / 2
@@ -597,8 +601,12 @@ def labels(m: Margin, words: list, turned: bool) -> list:
     return out
 
 
-def _inked(m: Margin, span: tuple, r: float, h: float) -> bool:
-    """Is there something written in a piece of a margin?"""
+def _inked(m: Margin, span: tuple, r: float, h: float, far: int = 0) -> bool:
+    """Is there something written in a piece of a margin? `far`: at its last end, or its first, is enough."""
+    if far and span[1] - span[0] > 1.1 * h:
+        end = (span[1] - 1.1 * h, span[1]) if far > 0 else (span[0], span[0] + 1.1 * h)
+        if _inked(m, end, r, h):
+            return True
     a, b = int(span[0]) + OUT, int(span[1]) + OUT
     part = m.a[max(int(r - 0.45 * h), 0) : int(r + 0.45 * h), max(a, 0) : b]
     if part.size < 100:
@@ -668,7 +676,7 @@ def match(m: Margin, label: Label, above: bool, scale: float | None) -> list:
                             0.0 if 1.35 * w.w < long < max(4.3 * w.w + 20, w.w + 150) else 99.0,
                             (hi + 2.5 * MM, lo + long),
                         )
-                    if other + 2 < off and _inked(m, span, label.r, w.h):
+                    if other + 2 < off and _inked(m, span, label.r, w.h, -1 if w.up else 1):
                         off, lo_, hi_ = other + 2, min(lo, span[0]), max(hi, span[1])
                 if above:
                     line = cover(a + 5, b - 5)
@@ -685,8 +693,8 @@ def match(m: Margin, label: Label, above: bool, scale: float | None) -> list:
                 off = min(abs(gap - 6.5 * MM), abs(gap - 3.5 * MM) + 1)
                 more = gap - 4.5 * MM  # room for an old number in between
                 if off > 6 and not crossed and 0.7 * w.h < more < 190:
-                    span = (hi + 2.5 * MM, hi + more - 2.5 * MM) if end < 0 else (lo - more + 2.5 * MM, lo - 2.5 * MM)
-                    off = min(off, 3.0) if _inked(m, span, label.r, w.h) else off
+                    span = (hi + 2.5 * MM, hi + more) if end < 0 else (lo - more, lo - 2.5 * MM)
+                    off = min(off, 3.0) if _inked(m, span, label.r, w.h, -end) else off
                 line = (
                     (cover(b + 4, b + 26) + cover(a - 26, a - 4)) / 2
                     if gap > 40
@@ -735,7 +743,34 @@ def best_value(word: Word, drawn: float) -> tuple:
     return best
 
 
-def dimensions(sheet: Sheet, words: list) -> tuple:
+def once(space: Space, fits: list) -> list:
+    """Every distance is given exactly once, so the numbers of an axis tie its places together and never close a ring. The best ones
+    first. What is a clear number and has no place yet may have a worse one, if that ties together what is apart."""
+    pairs, used, out = [[], [], []], set(), []
+
+    def ring(k: int, a: float, b: float, near: float) -> bool:
+        """Do the numbers so far lead from a to b, if places side by side are the same one?"""
+        at = np.array(sorted([0.0, space.size[k], a, b, *itertools.chain.from_iterable(pairs[k])]))
+        own = np.r_[0, np.cumsum(np.diff(at) > near)]
+        number = lambda c: int(own[np.argmin(np.abs(at - c))])  # noqa: E731
+        tied = Lengths.tie(int(own[-1]) + 1, [(number(p), number(q)) for p, q in pairs[k]])
+        return tied[number(a)] == tied[number(b)]
+
+    for least in (2.0, 0.6):
+        for name, side, f in fits:
+            w = f.label.word
+            if f.score < least or w.key in used or least < 2 and (w.sure < 0.6 or len(w.text) < 2):
+                continue
+            (k, a), (_, b) = (space.axis(space.name[name], side in ("left", "right"), t) for t in (f.a, f.b))
+            # the paper is uneven: what is clear may tell that two places side by side are not the same
+            if not ring(k, a, b, 3.5 if f.score > 2.5 and w.sure > 0.6 else 7.0):
+                pairs[k].append((a, b))
+                used.add(w.key)
+                out.append((name, side, f))
+    return out
+
+
+def dimensions(sheet: Sheet, words: list, space: Space) -> tuple:
     """All dimensions beside the views, as (view, side, fit), and the scale of the sheet."""
     margins = [
         (name, side, Margin(v, side, words)) for name, v in sheet.views.items() for side in ("top", "bottom", "left", "right")
@@ -756,20 +791,21 @@ def dimensions(sheet: Sheet, words: list) -> tuple:
                     for name, side, m in margins:
                         if side in group:
                             for lab in labels(m, words, turned):
-                                fits += [(name, side, f) for f in match(m, lab, above, scale) if f.score > 2.0]
+                                fits += [(name, side, f) for f in match(m, lab, above, scale) if f.score > 0.6]
                     fits.sort(key=lambda q: -q[2].score)
                     keep = []
                     for q in fits:
                         f = q[2]
-                        if any(f.label.word is o[2].label.word for o in keep):
+                        if f.score < 2.0 or any(f.label.word.key == o[2].label.word.key for o in keep):
                             continue
                         if any((q[0], q[1]) == (o[0], o[1]) and abs(f.a - o[2].a) < 4 and abs(f.b - o[2].b) < 4 for o in keep):
                             continue
                         keep.append(q)
                     total = sum(q[2].score - 1.5 for q in keep)
                     if best is None or total > best[0]:
-                        best = total, keep, (turned, above)
+                        best = total, fits
             chosen += best[1]
+        chosen = once(space, sorted(chosen, key=lambda q: -q[2].score))
         ratio = [(f.b - f.a) / MM / value_of(f.label.word.text) for _, _, f in chosen if value_of(f.label.word.text)]
         if not ratio:
             break
@@ -932,6 +968,7 @@ class Word:
         self.x, self.y, self.w, self.h, self.up, self.text, self.sure, self.struck = x, y, w, h, up, text, sure, struck
         self.readings = [(text, 0.0)]  # with what they lose against the best one
         self.far = 0  # 1: DEEP belongs to it
+        self.others, self.key = [], (x, y)  # what it may be without its first or its last piece: words with the same key
 
     def __repr__(self) -> str:
         return f"{self.text}{'^' if self.up else ''}{'/' if self.struck else ''}({self.x:.0f},{self.y:.0f} {self.sure:.2f})"
@@ -1092,15 +1129,22 @@ def words(ink: np.ndarray, reader: Reader, up: bool, least: float = 0.33) -> lis
             w = _read(a, lab, st, run, base, size, reader)
             if not w:
                 continue
-            text, top, sure, r0, r1 = w[0]
-            y = base - size / 2
-            struck = _struck(b, r0, r1, y, size)
-            x = (r0 + r1) / 2
-            if up:  # back to the sheet
-                out.append(Word(float(y), float(ink.shape[0] - 1 - x), float(r1 - r0), size, True, text, sure, struck))
-            else:
-                out.append(Word(float(x), float(y), float(r1 - r0), size, False, text, sure, struck))
-            out[-1].readings = [(t, v - top) for t, v, *_ in w]
+            y, top = float(base - size / 2), w[0][1]
+            struck = _struck(b, w[0][3], w[0][4], y, size)
+            ends = {}
+            for text, v, sure, r0, r1 in w:
+                ends.setdefault((r0, r1), []).append((text, v - top, sure))
+            here = []
+            for (r0, r1), r in ends.items():
+                x = float(r0 + r1) / 2
+                at = (y, float(ink.shape[0] - 1 - x)) if up else (x, y)  # back to the sheet
+                here.append(Word(*at, float(r1 - r0), size, up, r[0][0], r[0][2], struck))
+                here[-1].readings = [(text, v) for text, v, _ in r]
+            out.append(here[0])
+            out[-1].readings = [(text, v - top) for text, v, *_ in w]
+            out[-1].others = [q for q in here[1:] if q.readings[0][1] > -5 and not struck]
+            for q in out[-1].others:
+                q.key = out[-1].key
     return out
 
 
@@ -1185,6 +1229,10 @@ def _join(run: list, groups: list, p: np.ndarray, st, names: list, rules: dict, 
         if text not in here or here[text][0] < entry[0]:
             here[text] = entry
 
+    small = [max(st[i][2:4]) < 13 for i in run]  # before and after a word these are bits of arrows or dirt
+    for i in range(len(run)):
+        if all(small[: i + 1]):
+            add(i + 1, 0, "", (-0.2 * (i + 1), None, None, 0))
     for (i, j), q in sorted(zip(groups, p), key=lambda t: t[0]):
         dot = 1.0 if 0 < i < len(run) - 1 and st[run[i]][4] > 15 and max(st[run[i]][2:4]) < 13 else 0.3  # others may be dirt
         like = max(float(np.exp(v)) * (dot if c in ".," else 1.0) for v, c in zip(q, names) if c != "?")
@@ -1197,11 +1245,14 @@ def _join(run: list, groups: list, p: np.ndarray, st, names: list, rules: dict, 
                     if q[k] > -7:
                         add(j + 1, t, text + c, (v + float(q[k]) - 0.12 * (j - i), i if first is None else first, j, n + 1))
     out = {}
-    for state in ends:
-        for text, (v, first, last, n) in best[-1].get(state, {}).items():
-            t = text.replace("DEEP", "") or "DEEP"
-            if n and (t not in out or out[t][0] < v):
-                out[t] = v, first, last, n
+    for m in range(len(run), 0, -1):
+        for state in ends:
+            for text, (v, first, last, n) in best[m].get(state, {}).items():
+                t, v = text.replace("DEEP", "") or "DEEP", v - 0.2 * (len(run) - m)
+                if n and (t not in out or out[t][0] < v):
+                    out[t] = v, first, last, n
+        if not small[m - 1]:
+            break
     r = []
     for t, (v, first, last, n) in sorted(out.items(), key=lambda e: -e[1][0])[:keep]:
         ids = run[first : last + 1]
@@ -1316,55 +1367,49 @@ class Lengths:
     def __init__(self, space: Space, dims: list):
         self.space = space
         self.links = [[], [], []]  # node, node, real distance from the first to the second
-        places = [[], [], []]  # where a number ends: the place, and beside which view
-        ends = [[], [], []]
+        ends = [[(0.0, None), (q, None)] for q in space.size]  # where a number ends: the place, and beside which view
+        values = [[], [], []]
         for name, side, f in dims:
-            if not f.value:
-                continue
-            q = [space.axis(space.name[name], side in ("left", "right"), t) for t in (f.a, f.b)]
-            k = q[0][0]
-            ends[k].append((*sorted((q[0][1], q[1][1])), f.value))
-            places[k] += [(c, (name, side)) for _, c in q]
-        for k in range(3):  # what belongs together is one node, in the middle
-            places[k] += [(c, None) for c in (0.0, space.size[k])]
-            group = []
-            for c, where in sorted(places[k], key=lambda p: p[0]):
-                if not group or c - group[-1][-1][0] > 7:
-                    group.append([])
-                group[-1].append((c, where))
-            while True:
-                # Two nodes side by side may be one on paper that is uneven, if they were seen beside different views and
-                # no numbers lead from one to the other.
-                at = [float(np.median([c for c, _ in g])) for g in group]
-                own = lambda c: int(np.argmin(np.abs(np.array(at) - c)))  # noqa: B023, E731
-                tied = self._tie(len(at), [(own(a), own(b)) for a, b, _ in ends[k]])
-                close = [
-                    (at[i + 1] - at[i], i)
-                    for i in range(len(at) - 1)
-                    if at[i + 1] - at[i] < 12
-                    and tied[i] != tied[i + 1]
-                    and not {w for _, w in group[i]} & {w for _, w in group[i + 1]}
-                ]
-                if not close:
+            if f.value:
+                q = [space.axis(space.name[name], side in ("left", "right"), t) for t in (f.a, f.b)]
+                k = q[0][0]
+                ends[k] += [(c, (name, side)) for c in sorted((q[0][1], q[1][1]))]
+                values[k].append(f.value)
+        for k in range(3):
+            # What belongs together is one node. On uneven paper its places may differ, and other nodes are not far away. But
+            # numbers never lead from a node to itself, and beside one view it has one extension line.
+            n = len(ends[k])
+            node, tied = list(range(n)), self.tie(n, [(i, i + 1) for i in range(2, n, 2)])
+            for d, i, j in sorted((abs(ends[k][i][0] - ends[k][j][0]), i, j) for i, j in itertools.combinations(range(n), 2)):
+                if d > 12:
                     break
-                i = min(close)[1]
-                group[i] += group.pop(i + 1)
-            space.nodes[k] = at
-            self.links[k] = [(own(a), own(b), value) for a, b, value in ends[k]]
+                one, two = ([ends[k][m] for m in range(n) if node[m] == node[q]] for q in (i, j))
+                beside = [abs(a - b) for a, s in one for b, r in two if s and s == r]
+                same_line = bool(beside) and max(beside) < 1.5
+                if node[i] == node[j] or tied[i] == tied[j] and not same_line or beside and not same_line or d > 7 and beside:
+                    continue
+                node, tied = self.join(node, i, j), self.join(tied, i, j)
+            groups = {g: float(np.median([c for (c, _), h in zip(ends[k], node) if h == g])) for g in node}
+            order = sorted(groups, key=groups.get)
+            space.nodes[k] = [groups[g] for g in order]
+            own = [order.index(g) for g in node]
+            self.links[k] = [(own[2 * m + 2], own[2 * m + 3], v) for m, v in enumerate(values[k])]
 
     @staticmethod
-    def _tie(n: int, pairs: list) -> list:
+    def join(g: list, a: int, b: int) -> list:
+        return [g[a] if q == g[b] else q for q in g]
+
+    @staticmethod
+    def tie(n: int, pairs: list) -> list:
         """For every one of n things the number of the group that the pairs tie it to."""
         g = list(range(n))
         for a, b in pairs:
-            if g[a] != g[b]:
-                old, new = g[b], g[a]
-                g = [new if q == old else q for q in g]
+            g = Lengths.join(g, a, b)
         return g
 
     def groups(self, k: int) -> list:
         """For every node of an axis the number of the group that the lengths tie it to."""
-        return self._tie(len(self.space.nodes[k]), [(a, b) for a, b, _ in self.links[k]])
+        return self.tie(len(self.space.nodes[k]), [(a, b) for a, b, _ in self.links[k]])
 
     def real(self, k: int) -> list:
         """Real places of the nodes of an axis, None where the numbers do not say."""
@@ -1449,7 +1494,8 @@ def circles(space: Space, scale: float) -> list:
                         sure = clear > 0.54 and clear > 0.8 * good - 0.1
                         if sure or clear > 0.44 and good > 0.78:  # the weak ones count if a note is about them
                             found.append(Ring(name, (i, j), (float(cx), float(cy)), float(cr), float(good) - (not sure)))
-    found.sort(key=lambda c: -c.share)
+                            found[-1].off = np.hypot(cx - x, cy - y)
+    found.sort(key=lambda c: (-round(c.share, 1), c.off))
     out = []
     for c in found:
         if not any(
@@ -1543,6 +1589,12 @@ def corners(space: Space, scale: float, rings: list) -> list:
     for name, v in space.view.items():
         (ka, _), (kb, _) = ALONG[name]
         middle = [{c.at[q] for c in rings if c.view == name} for q in (0, 1)]  # there are no edges through the middle of a hole
+        for q, k in enumerate(
+            (ka, kb)
+        ):  # seen from the side there may be one, but it is not that one if there is another close by
+            centres = {c.at[e] for c in rings for e in (0, 1) if ALONG[c.view][e][0] == k}
+            faces = [v for i, v in enumerate(space.nodes[k]) if i not in centres]
+            middle[q] |= {i for i in centres if any(abs(space.nodes[k][i] - v) < 12 for v in faces)}
         xs = [(i, space.paper(name, False, a)) for i, a in enumerate(space.nodes[ka]) if i not in middle[0]]
         ys = [(j, space.paper(name, True, b)) for j, b in enumerate(space.nodes[kb]) if j not in middle[1]]
         w = np.radians(np.linspace(8, 82, 40))[None]
@@ -1599,7 +1651,35 @@ def corners(space: Space, scale: float, rings: list) -> list:
                             )
                         )
                         out[-1].node_legs = True
-    return out
+    on = [beyond(space, c) if not c.round else 0.0 for c in out]  # one cut, two corners that it may belong to
+    return [
+        c
+        for c, v in zip(out, on)
+        if c.round
+        or not any(
+            w > v + 0.5
+            and not d.round
+            and d.view == c.view
+            and d.way == (-c.way[0], -c.way[1])
+            and np.hypot(d.centre[0] - c.centre[0], d.centre[1] - c.centre[1]) < 8
+            for d, w in zip(out, on)
+        )
+    ]
+
+
+def beyond(space: Space, c: Corner) -> float:
+    """A corner that is cut off: do its two edges go on, away from the sharp corner? 0 to 2."""
+    v, total = space.view[c.view], 0.0
+    x, y = (space.paper(c.view, bool(q), space.nodes[ALONG[c.view][q][0]][c.at[q]]) for q in (0, 1))
+    for down, at, start, way in (
+        (False, y, x + c.way[0] * c.legs[0], c.way[0]),
+        (True, x, y + c.way[1] * c.legs[1], c.way[1]),
+    ):
+        wide = strip(v, down, at)[1]
+        lo, hi = sorted((start + way * 5, start + way * 28))
+        z = wide[max(int(lo), 0) : max(int(hi), 0)]
+        total += float((z > 0.4).mean()) if len(z) else 0.0
+    return total
 
 
 # ---------------------------------------------------------------- notes
@@ -1671,9 +1751,10 @@ def parse(words: list) -> list:
 
 
 def point(sheet: Sheet, space: Space, notes: list, rings: list, bends: list, scale: float) -> None:
-    """Follow the lines of the notes to what they belong to."""
+    """Follow the lines of the notes to what they belong to. No two notes are about the same."""
+    found = []
     for n in notes:
-        w, best = n.word, None
+        w, best = n.word, {}
         starts = [(-1, 0), (1, 0)]
         if "×" in w.text.split("Ø")[-1] and w.far < 1:  # DEEP was not recognised, but it must be there
             starts += [(1, d) for d in range(int(2.0 * w.h), int(5.5 * w.h), 3)]
@@ -1718,11 +1799,20 @@ def point(sheet: Sheet, space: Space, notes: list, rings: list, bends: list, sca
                             covered(sheet.ink, tip - go * 18 + q, tip - go * 13 + q)
                             for q in (np.array([-go[1], go[0]]) * 2.5, np.array([go[1], -go[0]]) * 2.5)
                         )
-                        s += 0.25 * wide + 0.1 * f.share - 0.1 * abs(ex) / 7 + 0.02 * fit[0]
-                        if best is None or s > best[0]:
-                            best = s, f
-        if best and best[0] > 0.85:
-            n.score, n.target = float(best[0]), best[1]
+                        s += 0.25 * wide + 0.1 * f.share - 0.1 * abs(ex) / 7 + 0.02 * fit[0] + 0.1 * min(np.log(2 * w.sure), 0)
+                        if s > max(best.get(id(f), (0, f))[0], 0.85):
+                            best[id(f)] = float(s), f
+        found += [(s, n, f) for s, f in best.values()]
+    if not found:
+        return
+    rows, cols = list({id(n): n for _, n, _ in found}.values()), list({id(f): f for _, _, f in found}.values())
+    good = np.zeros((len(rows), len(cols)))
+    for s, n, f in found:
+        good[next(i for i, q in enumerate(rows) if q is n), next(i for i, q in enumerate(cols) if q is f)] = s
+    for i, j in zip(*linear_sum_assignment(-good)):
+        if good[i, j] > 0:
+            n = rows[i]
+            n.score, n.target = float(good[i, j]), cols[j]
             _, n.count, n.value, n.deep = n.best((2 * n.target.r if n.kind == "Ø" else n.target.legs[0]) / scale / MM)
 
 
@@ -1816,11 +1906,13 @@ def depths(space: Space, lengths: Lengths, rounds: list, notes: list, scale: flo
                         there[int(a) + 3 : int(b) - 2],
                         there[int(b) + 4 : int(b) + 30] if e > c else there[max(int(a) - 30, 0) : max(int(a) - 3, 0)],
                     )
+                    before = there[max(int(a) - 22, 0) : max(int(a) - 3, 0)] if e > c else there[int(b) + 4 : int(b) + 22]
                     s = (
                         cap[e]
                         + cap[int(np.clip(c, 0, len(cap) - 1))]
                         + inside.mean()
                         - (out.mean() if len(out) else 0)
+                        - (0.7 * before.mean() if len(before) else 0)
                         - 2.0 * abs(np.log(ratio))
                         + 0.2 * price
                     )
@@ -1876,7 +1968,7 @@ def round_things(space: Space, rings: list, notes: list, scale: float) -> list:
                 if off[i, j] < 50:
                     own[id(here[i])] = places[j]
     for r in rings:
-        if r.share < 0 and id(r) not in own:
+        if r.share < 0.93 and id(r) not in own:  # every circle has a note; the one of a clear circle may not have been read
             continue
         k = space.normal(r.view)
         (ka, _), _ = ALONG[r.view]
@@ -1975,24 +2067,8 @@ def cuts(space: Space, lengths: Lengths, bends: list, notes: list, scale: float,
             )
             if (c.view, c.at) in used or opposite in used:
                 continue
-            # the two edges go on away from the sharp corner, not from the one across
-            v, beyond = space.view[c.view], []
-            for d in (c, next((d for d in bends if d.node_legs and (d.view, d.at) == opposite), None)):
-                if d is None:
-                    beyond.append(0.0)
-                    continue
-                x, y = (space.paper(d.view, bool(q), space.nodes[ALONG[d.view][q][0]][d.at[q]]) for q in (0, 1))
-                total = 0.0
-                for down, at, start, way in (
-                    (False, y, x + d.way[0] * d.legs[0], d.way[0]),
-                    (True, x, y + d.way[1] * d.legs[1], d.way[1]),
-                ):
-                    wide = strip(v, down, at)[1]
-                    lo, hi = sorted((start + way * 5, start + way * 28))
-                    z = wide[max(int(lo), 0) : max(int(hi), 0)]
-                    total += float((z > 0.4).mean()) if len(z) else 0.0
-                beyond.append(total)
-            if beyond[0] >= beyond[1]:
+            other = next((d for d in bends if d.node_legs and (d.view, d.at) == opposite), None)
+            if other is None or beyond(space, c) >= beyond(space, other):
                 take(c, None)
     return out
 
@@ -2296,8 +2372,8 @@ class Solid:
 def read(img: np.ndarray, reader: Reader) -> Solid:
     sheet = Sheet(img)
     text = writing(sheet.ink, reader)
-    dims, scale = dimensions(sheet, text)
     space = Space(sheet)
+    dims, scale = dimensions(sheet, text, space)
     lengths = Lengths(space, dims)
     rings = circles(space, scale)
     bends = corners(space, scale, [r for r in rings if r.share > 0])
