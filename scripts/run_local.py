@@ -26,6 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "validation"), str(ROOT / "tests")]
+import test_outputs  # noqa: E402
 import wrong_solutions  # noqa: E402
 from check import check  # noqa: E402
 from test_outputs import HIDDEN, grade, names  # noqa: E402
@@ -66,7 +67,10 @@ def points(problem: str | None) -> str:
 
 def matrix(wanted: list[str]) -> int:
     """Every wrong program on every sheet: the reference has to be right on all of them, every other program has to be wrong
-    somewhere, and broken nowhere."""
+    somewhere, and broken nowhere. Some of them search for longer than the verifier allows. What counts here is their answer, so they
+    get more time."""
+    test_outputs.TIME_LIMIT = 900
+    test_outputs.ENV["TIME_LIMIT"] = "900"
     programs = {"reference": REFERENCE.read_text()} | {
         w.name: w.source(REFERENCE.read_text()) for w in wrong_solutions.WRONG if w.name in wanted or not wanted
     }
