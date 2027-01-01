@@ -125,7 +125,8 @@ the lines, the numbers and which of them are valid, the notes, the files and the
 ## Validation
 
 The reference scores 1, an empty submission 0. Twelve wrong programs, each of them the reference with one small edit
-([`validation/wrong_solutions.py`](validation/wrong_solutions.py)), all score 0. CI runs all of them on all sheets.
+([`validation/wrong_solutions.py`](validation/wrong_solutions.py)), all score 0. CI runs all of them on all sheets, and lets them
+take longer than the verifier would.
 
 | program | what it misses | sheets that are right |
 |---|---|---|
@@ -145,7 +146,8 @@ The reference scores 1, an empty submission 0. Twelve wrong programs, each of th
 
 The reference is right on all 24 sheets of the task, but it is not perfect, and it was corrected with five of these sheets and some
 three hundred others. So here is a test with sheets that it had never seen: all 24 parts twice more, on other paper, by other hands
-(`python dev/make_sheets.py --new sheets 1`, and `2`). It was right on 45 of 48. The workflow "More sheets" draws others.
+(`python dev/make_sheets.py --new sheets 1`, and `2`). It was right on 45 of 48. Then the workflow
+"More sheets" drew them four times more (`3` to `6`), and it was right on 87 of 96.
 
 ## Layout
 
