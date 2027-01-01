@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  TASK: pytest==8.3.4 numpy==2.2.6 scipy==1.15.3 pillow==11.3.0 opencv-python-headless==4.12.0.88 ortools==9.15.6755
+  FAB: numpy==2.2.6 scipy==1.15.3 opencv-python-headless==4.12.0.88 cadquery-ocp==8.0.1.2.0 python-sat==1.9.dev28
+
+jobs:
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install ruff==0.17.8 && ruff check . && ruff format --check .
+
+  sheets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install $FAB
+      - name: Every sheet has one answer, and its numbers lead to it
+        run: python dev/check_sheets.py
+      - name: Drawing and scanning every part again gives the stored sheets, points and answers
+        run: python dev/make_sheets.py --check
+
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install $TASK
+      - name: The reference is right on the examples
+        run: python scripts/run_local.py --examples solution/read_drawing.py
+      - name: The reference is right on the 20 hidden sheets
+        run: python scripts/run_local.py --oracle
+
+  wrong-programs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install $TASK
+      - name: Every wrong program is wrong somewhere
+        run: python scripts/run_local.py --matrix
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t task-env environment
+      - name: Oracle must score 1
+        run: |
+          out=$(docker run --rm -e VERIFIER_JOBS=4 -v "$PWD/tests:/tests" -v "$PWD/solution:/solution" task-env \
+            bash -c "bash /solution/solve.sh && bash /tests/test.sh; cat /logs/verifier/reward.txt")
+          echo "$out" | tail -n 30
+          test "$(echo "$out" | tail -n 1)" = "1"
+      - name: Null must score 0
+        run: |
+          out=$(docker run --rm -v "$PWD/tests:/tests" task-env \
+            bash -c "bash /tests/test.sh; cat /logs/verifier/reward.txt")
+          test "$(echo "$out" | tail -n 1)" = "0"
