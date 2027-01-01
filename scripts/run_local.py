@@ -9,7 +9,7 @@
     python scripts/run_local.py --matrix [NAME ...]   # which sheet catches which wrong program
     python scripts/run_local.py --score FILE FOLDER   # any program on other sheets, made by dev/make_sheets.py --new
 
-It mirrors the container layout in a scratch directory (APP_DIR, TESTS_DIR, LOGS_DIR). The reference takes about twenty seconds of
+It mirrors the container layout in a scratch directory (APP_DIR, TESTS_DIR, LOGS_DIR). The reference takes about half a minute of
 one core for every sheet.
 """
 
